@@ -50,3 +50,13 @@ modules.order
 Module.symvers
 Mkfile.old
 dkms.conf
+
+# ctags
+tags
+
+# Build output (make deb) and site settings for `make publish`
+/bin/
+/local.mk
+
+# Python
+__pycache__/

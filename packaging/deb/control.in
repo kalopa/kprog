@@ -1,0 +1,19 @@
+Package: kprog
+Version: @VERSION@
+Architecture: @ARCH@
+Maintainer: @MAINTAINER@
+Installed-Size: @SIZE@
+Depends: @DEPENDS@
+Section: electronics
+Priority: optional
+Homepage: https://github.com/kalopa/kprog
+Description: program AVR microcontrollers through the libavr serial bootstrap
+ kprog reprograms the flash of an AVR microcontroller in-circuit, over a
+ serial port or a raw TCP connection to a serial concentrator, by talking
+ to the small bootstrap loader in libavr (bootstrap.S). It reads the
+ device's flash, compares it with an Intel HEX file, and erases,
+ programs and verifies only the 128-byte blocks which have changed.
+ .
+ It works with classic ATmega parts such as the ATmega328P (bootstrap at
+ the top of flash) and with the tinyAVR 0/1/2-series such as the
+ ATtiny1626 (bootstrap in the BOOT section at the bottom of flash).

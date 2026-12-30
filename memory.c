@@ -73,43 +73,129 @@ image_check()
 }
 
 /*
- * Compare two images...
+ * Is this block of the HEX file empty (all 0xff)?
  */
-void
+static int
+file_block_empty(int blkno)
+{
+	int i;
+	unsigned char *memp = &file_image[blkno * BLOCK_SIZE];
+
+	for (i = 0; i < BLOCK_SIZE; i++)
+		if (*memp++ != 0xff)
+			return(0);
+	return(1);
+}
+
+/*
+ * Does this block of the device differ from the HEX file?
+ */
+static int
+block_differs(int blkno)
+{
+	int off = blkno * BLOCK_SIZE;
+
+	return(memcmp(&file_image[off], &device_image[off], BLOCK_SIZE) != 0);
+}
+
+/*
+ * Read back the given blocks from the device, and make sure they now
+ * match the HEX file. Pages are 256 bytes, blocks 128, so one dump may
+ * cover two of them.
+ */
+static void
+verify_blocks(unsigned char *which)
+{
+	int blkno, lastpage = -1, nbad = 0;
+
+	for (blkno = 0; blkno < (flash_size / BLOCK_SIZE); blkno++) {
+		if (!which[blkno])
+			continue;
+		if ((blkno * BLOCK_SIZE / PAGE_SIZE) != lastpage) {
+			lastpage = blkno * BLOCK_SIZE / PAGE_SIZE;
+			device_load_page(lastpage);
+		}
+		if (block_differs(blkno)) {
+			fprintf(stderr, "kprog: verify failed for block %02X.\n", blkno);
+			nbad++;
+		}
+	}
+	if (nbad > 0) {
+		fprintf(stderr, "kprog: %d block(s) failed to verify.\n", nbad);
+		exit(1);
+	}
+}
+
+/*
+ * Compare the HEX file with the device, and reprogram (then verify)
+ * whatever has changed. Returns the number of blocks reprogrammed.
+ *
+ * Where the bootstrap lives at the bottom of flash (the tinyAVR), it
+ * runs the application only if the application's reset vector isn't
+ * erased. So if anything at all needs to change, erase the block
+ * holding that vector first and program it last, once everything else
+ * has been written and verified. If the update is cut short, the
+ * device is left sitting in the bootstrap code rather than running
+ * half an application, and kprog can simply be run again.
+ */
+int
 image_compare()
 {
-	int i, j, same, nblocks = 0, nskipped = 0;
-	unsigned char *ap, *bp;
+	int blkno, nblocks = 0, nskipped = 0, vecblk = -1, vecprog = 0;
+	unsigned char todo[BLOCK_COUNT];
 
-	/*
-	 * Check each of the images, a block at a time.
-	 */
 	printf("Checking block differences.\n");
-	for (i = 0; i < flash_size; i += BLOCK_SIZE) {
-		same = 1;
-		ap = &file_image[i];
-		bp = &device_image[i];
-		for (j = 0; j < BLOCK_SIZE; j++) {
-			if (*ap++ != *bp++) {
-				same = 0;
-				break;
-			}
-		}
-		if (same)
+	memset(todo, 0, sizeof(todo));
+	for (blkno = 0; blkno < (flash_size / BLOCK_SIZE); blkno++) {
+		if (!block_differs(blkno))
 			continue;
-		if (boot_block(i / BLOCK_SIZE)) {
-			nskipped++;
+		if (boot_block(blkno)) {
+			/*
+			 * The HEX file for the application usually has nothing
+			 * here at all - only complain if it does.
+			 */
+			if (!file_block_empty(blkno))
+				nskipped++;
 			continue;
 		}
-		reprogram_block(i / BLOCK_SIZE);
+		todo[blkno] = 1;
 		nblocks++;
 	}
 	if (nskipped > 0)
-		printf("Skipped %d block(s) which differ in the bootstrap area (cannot be reprogrammed).\n", nskipped);
-	if (nblocks == 0)
+		printf("WARNING: the HEX file has %d block(s) of data in the bootstrap area, which cannot be reprogrammed.\n", nskipped);
+	if (nblocks == 0) {
 		printf("Device is already up to date.\n");
-	else
-		printf("Reprogrammed %d block(s).\n", nblocks);
+		return(0);
+	}
+	if (boot_start == 0 && boot_count < (flash_size / BLOCK_SIZE)) {
+		vecblk = boot_count;
+		vecprog = !file_block_empty(vecblk);
+		if (!todo[vecblk] && vecprog)
+			nblocks++;
+		/*
+		 * Erase the vector block now; reprogram it at the end, unless
+		 * the new image really does leave it empty.
+		 */
+		if (todo[vecblk] || vecprog) {
+			printf("Erasing block %02X (application reset vector) until the update is complete.\n", vecblk);
+			erase_block(vecblk);
+			memset(&device_image[vecblk * BLOCK_SIZE], 0xff, BLOCK_SIZE);
+		}
+		todo[vecblk] = 0;
+	}
+	for (blkno = 0; blkno < (flash_size / BLOCK_SIZE); blkno++)
+		if (todo[blkno])
+			reprogram_block(blkno);
+	printf("Verifying...\n");
+	verify_blocks(todo);
+	if (vecprog) {
+		reprogram_block(vecblk);
+		memset(todo, 0, sizeof(todo));
+		todo[vecblk] = 1;
+		verify_blocks(todo);
+	}
+	printf("Reprogrammed and verified %d block(s).\n", nblocks);
+	return(nblocks);
 }
 
 /*
@@ -119,17 +205,27 @@ void
 device_load()
 {
 	int i;
-	char cmdbuffer[8];
 
 	printf("Load flash image into local memory.\n");
 	for (i = 0; i < (flash_size / PAGE_SIZE); i++) {
-		sprintf(cmdbuffer, "D%02X", i);
-		serial_send(cmdbuffer);
-		prompt_wait(mem_callback);
+		device_load_page(i);
 		putchar('.');
 		fflush(stdout);
 	}
 	putchar('\n');
+}
+
+/*
+ * Read one 256-byte page of flash from the device into device_image.
+ */
+void
+device_load_page(int pageno)
+{
+	char cmdbuffer[8];
+
+	sprintf(cmdbuffer, "D%02X", pageno);
+	serial_send(cmdbuffer);
+	prompt_wait(mem_callback);
 }
 
 /*

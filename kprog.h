@@ -53,6 +53,10 @@
 #define V2_BOOT_COUNT	4
 
 #define MAX_BOOTSTR	64
+#ifndef VERSION
+#define VERSION		"dev"
+#endif
+
 #define READ_TIMEOUT	4000		/* milliseconds */
 #define SETTLE_TIMEOUT	500		/* milliseconds */
 
@@ -82,8 +86,11 @@ int		serial_read_to(int);
 void		serial_write(int);
 void		tcp_open(char *);
 void		memory_init();
+void		device_reset();
 void		device_load();
+void		device_load_page(int);
+void		erase_block(int);
 void		reprogram_block(int);
-void		image_compare();
+int		image_compare();
 void		image_check();
 void		hexdump(char *, int);

@@ -1,0 +1,100 @@
+.\" Copyright (c) 2021-26, Kalopa Robotics Limited.  All rights reserved.
+.\" See the LICENSE file for terms (BSD 3-Clause).
+.TH KPROG 1 "December 2026" "kprog" "User Commands"
+.SH NAME
+kprog \- program an AVR microcontroller through the libavr serial bootstrap
+.SH SYNOPSIS
+.B kprog
+.RB [ \-nvV ]
+.RB [ \-d
+.IR device ]
+.RB [ \-b
+.IR bootstr ]
+.I program.hex
+.SH DESCRIPTION
+.B kprog
+reprograms the flash memory of an AVR microcontroller in-circuit, by
+talking to the bootstrap loader from
+.B libavr
+(bootstrap.S) over a serial line.
+It reads the whole of the device's flash, compares it with the Intel HEX
+file, then erases, programs and verifies only the 128-byte blocks which
+have changed.
+When it is done it resets the device, which starts the new application.
+.PP
+The bootstrap code describes the device when it starts up, so
+.B kprog
+needs no part number.
+Classic ATmega parts such as the ATmega328P keep the bootstrap in the
+top 512 bytes of flash.
+The tinyAVR 0/1/2-series, such as the ATtiny1626, keep it in the BOOT
+section at the bottom (FUSE.BOOTEND=2), with the application linked
+to start at 0x0200.
+Blocks holding the bootstrap code are never touched; a warning is
+given if the HEX file has data there.
+Records outside program flash (EEPROM, fuses) are ignored.
+.PP
+On the tinyAVR parts, the bootstrap runs the application only if its
+reset vector has been programmed.
+So the block holding it is erased first and programmed last, after
+everything else has been verified: an update which is cut short leaves
+the device in the bootstrap, and running
+.B kprog
+again finishes the job.
+.PP
+To get to the bootstrap,
+.B kprog
+sends the bootstrap string to the running application, which is
+expected to jump to the
+.B _bootstrap
+entry point when it sees it.
+If the device is already in the bootstrap code, the backslash in the
+default string restarts it.
+.SH OPTIONS
+.TP
+.BI \-d " device"
+The device to talk to.
+A name starting with a slash is a local serial port, optionally with a
+baud rate, as in
+.BR /dev/ttyUSB0:9600 .
+Anything else is a TCP
+.IB host : port
+pair, for a board behind a serial concentrator or a
+.BR ser2net -style
+bridge in raw mode (no telnet negotiation); an IPv6 address is written
+.RI [ addr ]: port .
+The default is
+.BR /dev/ttyS0:9600 .
+.TP
+.BI \-b " bootstr"
+The sequence which puts the running application into bootstrap mode.
+C-style escapes are allowed
+.RB ( \e\e ", " \en ", " \er ", " \et ", " \ee ", " \ex\fIHH\fP " and " \e\fIooo\fP ),
+so a binary packet can be given for an application which speaks a
+binary protocol.
+The default is
+.B \e005\e\e
+(control-E, backslash).
+.TP
+.B \-n
+Leave the device in the bootstrap code afterwards, rather than
+resetting it.
+.TP
+.B \-v
+Show everything received from the device.
+.TP
+.B \-V
+Print the version and exit.
+.SH EXIT STATUS
+0 if the device now matches the HEX file, 1 if programming or
+verification failed or the device could not be reached, and 2 for a
+usage error.
+.SH EXAMPLES
+.EX
+kprog -d /dev/ttyUSB0:9600 firmware.hex
+kprog -d serial.example.com:5016 -b '\ex7e\ex01\ex7f' firmware.hex
+.EE
+.SH SEE ALSO
+.BR avrdude (1)
+.PP
+https://github.com/kalopa/kprog and https://github.com/kalopa/libavr

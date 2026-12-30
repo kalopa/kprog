@@ -1,0 +1,25 @@
+#
+# Copyright (c) 2026, Kalopa Robotics Limited.  All rights reserved.
+# See the LICENSE file for terms (BSD 3-Clause).
+#
+# Test every push and pull request, and check the packages still build.
+# Releases are made by `make publish`, on the machine with the key.
+#
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # git describe needs the tags
+      - run: sudo apt-get update && sudo apt-get install -y gcc-aarch64-linux-gnu gcc-arm-linux-gnueabihf
+      - run: make CFLAGS="-Wall -Werror -O2"
+      - run: make test
+      - run: make deb

@@ -7,8 +7,10 @@ This module is designed to work with the
 [libavr/bootstrap.S](https://github.com/kalopa/libavr/blob/master/bootstrap.S)
 code to program an AVR chip, in-situ.
 The **libavr** bootstrap code is designed to run in a measly 512
-bytes of code space at the top of AVR memory, and provide the
-bare minimum of programming functionality.
+bytes of code space (at the top of flash on the classic ATmega
+parts, and at the bottom on the newer tinyAVR parts such as the
+ATtiny1626), and provide the bare minimum of programming
+functionality.
 This code complements that library function and communicates
 with it to re-program the chip.
 Note that it cannot (obviously) update the bootstrap code,
@@ -20,9 +22,33 @@ is to send a ^E\ two-character sequence to the running
 firmware, which tells it to go into bootstrap mode by
 jumping to the `_bootstrap` entry point.
 
+## Installing
+
+On Debian, Ubuntu or Raspberry Pi OS (amd64, arm64 or armhf), from the
+Kalopa Robotics apt repository:
+
+    curl -fsSL https://download.kalopa.com/dpkg/setup-kprog.sh | sudo sh
+
+or by hand:
+
+    sudo install -d -m 0755 /etc/apt/keyrings
+    sudo curl -fsSL https://download.kalopa.com/dpkg/kalopa.gpg -o /etc/apt/keyrings/kalopa.gpg
+    echo "deb [signed-by=/etc/apt/keyrings/kalopa.gpg] https://download.kalopa.com/dpkg stable main" | \
+        sudo tee /etc/apt/sources.list.d/kalopa.list
+    sudo apt update && sudo apt install kprog
+
+The armhf package needs an ARMv7 or later (a Pi 2 or newer, or a Zero 2):
+on a Pi 1 or Zero, build it from source.
+The packages are also attached to each
+[GitHub release](https://github.com/kalopa/kprog/releases).
+
+From source, it needs nothing but a C compiler:
+
+    make && sudo make install
+
 ## Usage
 
-    kprog [-v] [-d DEVICE] [-b BOOTSTR] program.hex
+    kprog [-nvV] [-d DEVICE] [-b BOOTSTR] program.hex
 
 The device can be a local serial port, optionally with a baud rate
 (`-d /dev/ttyUSB0:9600`, the default is `/dev/ttyS0:9600`), or a
@@ -42,13 +68,25 @@ it assumes the device is already in bootstrap mode and sends a
 backslash to restart it, so it is safe to run against a device in
 either state.
 
-`-v` echoes everything received from the device.
+`-v` echoes everything received from the device, `-n` leaves the
+device in bootstrap mode at the end (rather than resetting it to run
+the new code), and `-V` prints the version.
 
 **kprog** reads the whole flash from the device, compares it with the
 HEX file, and only erases/programs the 128-byte blocks which differ.
-Blocks occupied by the bootstrap code itself are never touched (and
-are reported if they differ).
+It then reads those blocks back to verify them, and resets the device.
+Blocks occupied by the bootstrap code itself are never touched (with a
+warning if the HEX file has data there).
 Intel HEX records outside program flash (EEPROM, fuses) are ignored.
+
+On the tinyAVR parts the bootstrap code only runs the application if
+its reset vector (at 0x0200) is programmed.
+So **kprog** erases that block first and programs it last, once
+everything else has been written and verified.
+If an update is interrupted (a dropped link, a flat battery), the
+device is left waiting in the bootstrap code and you can simply run
+**kprog** again - which matters for a board you can't get at with a
+UPDI programmer.
 
 ## Supported devices
 
@@ -73,6 +111,32 @@ The real end-game here is to get this functionality folded into
 [avrdude](https://github.com/avrdudes/avrdude)
 but I needed something working immediately, for further testing
 and proving that the bootstrap.S code actually works.
+
+## Testing
+
+`make test` runs **kprog** against a fake device (`test/fakeboot.py`,
+a Python model of bootstrap.S on a TCP port) for both an ATmega328P and
+an ATtiny1626: from a running application, already up to date, an
+interrupted update, an image which is too big, the legacy `BOOTv2`
+banner and binary bootstrap strings.
+No hardware needed.
+
+## Releasing
+
+Releases follow the same scheme as Kalopa's other packages.
+`make deb` builds a `.deb` for each of amd64, arm64 and armhf into
+`bin/deb`, using the cross compilers
+(`sudo apt install gcc-aarch64-linux-gnu gcc-arm-linux-gnueabihf`).
+The version comes from the latest `vX.Y.Z` tag.
+To release, tag and push, then publish from the machine with the
+signing key (and a `local.mk` saying where the repository is - see the
+Makefile):
+
+    git tag -a v1.2.0 -m 'kprog 1.2.0' && git push origin v1.2.0
+    make publish
+
+That creates the GitHub release and adds the packages to the signed apt
+repository at download.kalopa.com, alongside everything already there.
 
 ## Notes from bootstrap.S
 

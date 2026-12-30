@@ -37,8 +37,14 @@
 
 #include "kprog.h"
 
-#define OUTER_TIMEOUT		300
-#define INNER_TIMEOUT		32
+/*
+ * Getting in sync: send the bootstrap string up to SYNC_ATTEMPTS times,
+ * each time listening for the banner until the line goes quiet for
+ * SETTLE_TIMEOUT or SYNC_CHARS characters go by (a chatty application
+ * which didn't hear us). A silent device gives up after about 30 seconds.
+ */
+#define SYNC_ATTEMPTS		60
+#define SYNC_CHARS		256
 #define DRAIN_LIMIT		2000
 
 /*
@@ -81,7 +87,7 @@ int		offset;
 void
 bootstrap_mode()
 {
-	int i, j, ch, version, kbytes, sent_bs;
+	int i, j, n, ch, version, kbytes, sent_bs;
 	char *bootmsg = "BOOTv";
 
 	printf("Trying to get to Bootstrap mode...\n");
@@ -93,32 +99,40 @@ bootstrap_mode()
 	for (i = 0; i < DRAIN_LIMIT && serial_read_to(SETTLE_TIMEOUT) >= 0; i++)
 		;
 	/*
-	 * Wait to get some sort of boot message...
+	 * Wait to get some sort of boot message. The banner is preceded by
+	 * the stack pointer in hex (which may well contain a 'B'), so match
+	 * it a character at a time, restarting the match as needed.
 	 */
 	version = -1;
-	for (i = 0; i < OUTER_TIMEOUT && version < 0; i++) {
+	for (i = 0; i < SYNC_ATTEMPTS && version < 0; i++) {
 		serial_write_buf(bootstr, bootlen);
-		for (j = sent_bs = 0; j < INNER_TIMEOUT; j++) {
-			if ((ch = serial_read()) == bootmsg[0])
+		for (n = j = sent_bs = 0; n < SYNC_CHARS; n++) {
+			if ((ch = serial_read_to(SETTLE_TIMEOUT)) < 0)
 				break;
+			if (bootmsg[j] == '\0') {
+				/*
+				 * Matched "BOOTv" - this should be the version.
+				 */
+				if (ch >= '0' && ch <= '9') {
+					version = ch - '0';
+					break;
+				}
+				j = 0;
+			}
+			if (ch == bootmsg[j]) {
+				j++;
+				continue;
+			}
+			j = (ch == bootmsg[0]) ? 1 : 0;
 			if ((ch == '@' || ch == '-') && !sent_bs) {
 				/*
-				 * Already in the bootstrap code - restart it.
+				 * Already in the bootstrap code (and our bootstrap
+				 * string has no backslash in it) - restart it.
 				 */
 				serial_send("\\");
 				sent_bs = 1;
 			}
 		}
-		if (j == INNER_TIMEOUT)
-			continue;
-		for (j = 1; bootmsg[j] != '\0'; j++) {
-			if ((ch = serial_read()) != bootmsg[j])
-				break;
-		}
-		if (bootmsg[j] != '\0')
-			continue;
-		if ((ch = serial_read()) >= '0' && ch <= '9')
-			version = ch - '0';
 	}
 	if (version < 0) {
 		fprintf(stderr, "kprog: bootstrap_mode: could not initialize device.\n");
@@ -225,6 +239,33 @@ boot_block(int blkno)
 }
 
 /*
+ * Leave bootstrap mode and run the application. There's no reply to
+ * wait for (it's the application talking, from here on).
+ */
+void
+device_reset()
+{
+	printf("Resetting the device.\n");
+	serial_send("R");
+	usleep(SETTLE_TIMEOUT * 1000);
+}
+
+/*
+ * Erase a block of flash.
+ */
+void
+erase_block(int blkno)
+{
+	char cmdbuffer[8];
+
+	if (boot_block(blkno))
+		return;
+	sprintf(cmdbuffer, "E%02X", blkno);
+	serial_send(cmdbuffer);
+	prompt_wait(NULL);
+}
+
+/*
  * Reprogram a block of code.
  */
 void
@@ -248,9 +289,7 @@ reprogram_block(int blkno)
 		/*
 		 * Easy! A page full of 0xff, just use the erase command.
 		 */
-		sprintf(cmdbuffer, "E%02X", blkno);
-		serial_send(cmdbuffer);
-		prompt_wait(NULL);
+		erase_block(blkno);
 		return;
 	}
 	/*
@@ -271,9 +310,7 @@ reprogram_block(int blkno)
 	 * Now send the program command. To do this, we first erase the
 	 * block and then program it.
 	 */
-	sprintf(cmdbuffer, "E%02X", blkno);
-	serial_send(cmdbuffer);
-	prompt_wait(NULL);
+	erase_block(blkno);
 	sprintf(cmdbuffer, "P%02X", blkno);
 	serial_send(cmdbuffer);
 	prompt_wait(NULL);

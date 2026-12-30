@@ -51,12 +51,12 @@ int		unescape(unsigned char *, char *, int);
 int
 main(int argc, char *argv[])
 {
-	int i;
+	int i, noreset = 0;
 	char *device;
 
 	device = "/dev/ttyS0:9600";
 	bootlen = unescape(bootstr, "\\005\\\\", MAX_BOOTSTR);
-	while ((i = getopt(argc, argv, "b:d:v")) != EOF) {
+	while ((i = getopt(argc, argv, "b:d:nvV")) != EOF) {
 		switch (i) {
 		case 'b':
 			bootlen = unescape(bootstr, optarg, MAX_BOOTSTR);
@@ -66,16 +66,24 @@ main(int argc, char *argv[])
 			device = optarg;
 			break;
 
+		case 'n':
+			noreset = 1;
+			break;
+
 		case 'v':
 			verbose = 1;
 			break;
+
+		case 'V':
+			printf("kprog %s\n", VERSION);
+			exit(0);
 
 		default:
 			usage();
 			break;
 		}
 	}
-	printf("kprog - Kalopa Robotics AVR Programmer. v0.3\n");
+	printf("kprog - Kalopa Robotics AVR Programmer. v%s\n", VERSION);
 	printf("Device: %s\n\n", device);
 	if ((argc - optind) != 1)
 		usage();
@@ -109,9 +117,12 @@ main(int argc, char *argv[])
 	 */
 	device_load();
 	/*
-	 * Compare images, and reprogram whatever has changed.
+	 * Compare images, and reprogram (and verify) whatever has changed.
+	 * Then run the new code, unless we've been asked not to.
 	 */
 	image_compare();
+	if (!noreset)
+		device_reset();
 	exit(0);
 }
 
@@ -183,8 +194,10 @@ unescape(unsigned char *dst, char *src, int maxlen)
 void
 usage()
 {
-	fprintf(stderr, "Usage: kprog [-v][-d DEVICE][-b BOOTSTR] program.hex\n");
+	fprintf(stderr, "Usage: kprog [-nvV][-d DEVICE][-b BOOTSTR] program.hex\n");
 	fprintf(stderr, "\tDEVICE is /dev/ttyXX[:baud] or host:port (default: /dev/ttyS0:9600)\n");
 	fprintf(stderr, "\tBOOTSTR is the sequence sent to enter bootstrap mode (default: \\005\\\\)\n");
+	fprintf(stderr, "\t-n leaves the device in bootstrap mode afterwards, -v shows the\n");
+	fprintf(stderr, "\tconversation with the device and -V prints the version.\n");
 	exit(2);
 }
